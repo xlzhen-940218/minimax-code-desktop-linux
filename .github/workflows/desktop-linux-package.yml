@@ -1,0 +1,186 @@
+name: Desktop Linux package
+
+# Builds the Debian packages of the Chinese desktop release and publishes them
+# as a GitHub release. The scheduled run picks up a new MiniMax Code version on
+# its own; a manual run can target a specific version without publishing.
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'MiniMax Code version; leave empty for the latest Chinese release'
+        required: false
+        type: string
+      publish:
+        description: 'Create the GitHub release with the built packages'
+        required: false
+        type: boolean
+        default: true
+  schedule:
+    - cron: '30 1 * * *'
+concurrency:
+  group: desktop-linux-package
+  cancel-in-progress: false
+permissions:
+  contents: read
+env:
+  FEED_URL: https://filecdn.minimax.chat/public/minimax-agent-prod/release/latest.yml
+  CDN_BASE: https://filecdn.minimax.chat/public/minimax-agent-prod/release
+  DEB_COMPRESS: xz
+jobs:
+  resolve:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      version: ${{ steps.resolve.outputs.version }}
+      build: ${{ steps.resolve.outputs.build }}
+    steps:
+      - name: Resolve the release to build
+        id: resolve
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          REQUESTED_VERSION: ${{ inputs.version }}
+        run: |
+          set -euo pipefail
+          version="$REQUESTED_VERSION"
+          if [ -z "$version" ]; then
+            version="$(curl -fsSL --retry 3 "$FEED_URL" \
+              | sed -n 's/^version:[[:space:]]*//p' | head -1 | tr -d "\"' \r")"
+          fi
+          if [ -z "$version" ]; then
+            echo "Could not read a version from $FEED_URL" >&2
+            exit 1
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          if gh release view "$version" >/dev/null 2>&1; then
+            echo "Release $version already exists; nothing to build."
+            echo "build=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "build=true" >> "$GITHUB_OUTPUT"
+          fi
+  build:
+    needs: resolve
+    if: needs.resolve.outputs.build == 'true'
+    name: build (${{ matrix.deb_arch }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x64
+            deb_arch: amd64
+            cross: '0'
+          - arch: arm64
+            deb_arch: arm64
+            cross: '1'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - name: Free disk space
+        run: sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version: '24'
+          package-manager-cache: false
+      - name: Install the build dependencies
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            p7zip-full build-essential python3 dpkg-dev
+          if [ "${{ matrix.arch }}" = arm64 ]; then
+            sudo apt-get install -y --no-install-recommends \
+              gcc-aarch64-linux-gnu g++-aarch64-linux-gnu
+          fi
+      - name: Prepare the sysroot
+        run: ./desktop/scripts/prepare-sysroot.sh --arch ${{ matrix.arch }} --output "$RUNNER_TEMP/sysroot"
+      - name: Prepare the C++ headers of the cross compiler
+        if: matrix.arch == 'arm64'
+        run: |
+          set -euo pipefail
+          version="$(ls /usr/aarch64-linux-gnu/include/c++ | sort -V | tail -1)"
+          mkdir -p "$RUNNER_TEMP/cxx-prefix/usr/include/c++" \
+            "$RUNNER_TEMP/cxx-prefix/usr/include/aarch64-linux-gnu/c++"
+          ln -sfn "/usr/aarch64-linux-gnu/include/c++/$version" \
+            "$RUNNER_TEMP/cxx-prefix/usr/include/c++/$version"
+          ln -sfn "/usr/aarch64-linux-gnu/include/c++/$version/aarch64-linux-gnu" \
+            "$RUNNER_TEMP/cxx-prefix/usr/include/aarch64-linux-gnu/c++/$version"
+      - name: Download the installer
+        env:
+          VERSION: ${{ needs.resolve.outputs.version }}
+        run: |
+          set -euo pipefail
+          curl -fL --retry 3 --retry-delay 5 -o "$RUNNER_TEMP/installer.exe" \
+            "$CDN_BASE/MiniMax%20Code%20Setup%20$VERSION-${{ matrix.arch }}.exe"
+      - name: Build the Debian package
+        env:
+          VERSION: ${{ needs.resolve.outputs.version }}
+          ARCH: ${{ matrix.arch }}
+          DEB_ARCH: ${{ matrix.deb_arch }}
+          CROSS: ${{ matrix.cross }}
+        run: |
+          set -euo pipefail
+          args=(--arch "$ARCH" --installer "$RUNNER_TEMP/installer.exe" --sysroot "$RUNNER_TEMP/sysroot")
+          if [ "$CROSS" = 1 ]; then
+            args+=(--cross --cxx-prefix "$RUNNER_TEMP/cxx-prefix")
+          fi
+          ./desktop/build-linux.sh "${args[@]}"
+          mkdir -p desktop/dist/cn
+          mv "desktop/dist/minimax-code_${VERSION}_${DEB_ARCH}.deb" \
+            "desktop/dist/cn/minimax-code-zh-CN_${VERSION}_${DEB_ARCH}.deb"
+          dpkg-deb -f "desktop/dist/cn/minimax-code-zh-CN_${VERSION}_${DEB_ARCH}.deb" \
+            Package Version Architecture
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
+        with:
+          name: deb-${{ matrix.deb_arch }}
+          path: desktop/dist/cn/*.deb
+          retention-days: 14
+          if-no-files-found: error
+          compression-level: 0
+  release:
+    needs: [resolve, build]
+    if: needs.resolve.outputs.build == 'true' && (github.event_name == 'schedule' || inputs.publish)
+    permissions:
+      contents: write
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8
+        with:
+          pattern: deb-*
+          merge-multiple: true
+          path: dist
+      - name: Publish the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          VERSION: ${{ needs.resolve.outputs.version }}
+        run: |
+          set -euo pipefail
+          ls -l dist
+          cat > "$RUNNER_TEMP/notes.md" <<EOF
+          MiniMax Code $VERSION (Chinese release) packaged for Linux.
+
+          - Architectures: amd64 (x64) and arm64
+          - Electron 42.11.16
+          - Native modules are compiled against the Debian 11 (bullseye) C library,
+            so the packages install on Debian 12/13 and Ubuntu 22.04 or newer
+
+          Install:
+
+              sudo apt install ./minimax-code-zh-CN_${VERSION}_amd64.deb
+              minimax-code
+
+          This build is not published or supported by MiniMax. The desktop
+          application stays proprietary and is subject to MiniMax's terms of service.
+          EOF
+          gh release create "$VERSION" dist/*.deb \
+            --target "$GITHUB_SHA" \
+            --title "MiniMax Code $VERSION (Linux, Chinese)" \
+            --notes-file "$RUNNER_TEMP/notes.md"

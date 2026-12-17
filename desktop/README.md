@@ -15,7 +15,7 @@ application and a Debian package.
 
 ## Status
 
-- Verified on Debian 13 (trixie), arm64, with MiniMax Code 3.1.16 and Electron 42.11.16.
+- Verified on Debian 13 (trixie), arm64, with MiniMax Code 3.1.27 and Electron 42.11.16.
 - Login, the task workspace, the embedded terminal, and native modules were tested.
 - The `x64` package is cross built from the same arm64 host; see
   [Cross building](#cross-building).
@@ -33,8 +33,8 @@ application and a Debian package.
 - The official Windows installer for the same release. It is not included in this
   repository; download it from MiniMax and place it in the repository root, in
   `$BUILD_DIR/installers`, or pass `--installer`. MiniMax publishes one installer
-  per architecture, for example `MiniMax Code Setup 3.1.16-arm64.exe` and
-  `MiniMax Code Setup 3.1.16-x64.exe`; the build picks the one that matches
+  per architecture, for example `MiniMax Code Setup 3.1.27-arm64.exe` and
+  `MiniMax Code Setup 3.1.27-x64.exe`; the build picks the one that matches
   `--arch`.
 - Network access to npm (defaults to the npmmirror registry) and to the Electron mirror.
 
@@ -52,7 +52,7 @@ For a cross build, add the cross compiler and a sysroot, see
 From the repository root:
 
 ```bash
-./desktop/build-linux.sh --installer "/path/to/MiniMax Code Setup 3.1.16-arm64.exe" --portable
+./desktop/build-linux.sh --installer "/path/to/MiniMax Code Setup 3.1.27-arm64.exe" --portable
 ```
 
 The script detects the architecture from `uname -m`. Outputs:
@@ -145,6 +145,22 @@ from the host, and writes `desktop/dist/SHA256SUMS-<version>.txt` for the output
 Pass `--installer <path>` to reuse an installer you already downloaded; it is still
 checked against the current feed.
 
+### Automated release builds
+
+`.github/workflows/desktop-linux-package.yml` builds the Chinese release for
+`amd64` and `arm64` on GitHub runners and publishes both packages as a GitHub
+release. It runs once a day and builds only when MiniMax publishes a version that
+has no release yet; a manual run (`workflow_dispatch`) can build a specific
+version and skip publishing.
+
+The workflow calls `desktop/scripts/prepare-sysroot.sh`, which downloads the
+packages of the pinned suite from the Debian archive and unpacks them into a
+sysroot. It works the same locally:
+
+```bash
+./desktop/scripts/prepare-sysroot.sh --arch arm64
+```
+
 ### Updating to a new MiniMax Code release
 
 1. Download the matching official Windows installer.
@@ -156,7 +172,7 @@ checked against the current feed.
 ## Install
 
 ```bash
-sudo apt install ./desktop/dist/minimax-code_3.1.16_arm64.deb
+sudo apt install ./desktop/dist/minimax-code_3.1.27_arm64.deb
 minimax-code
 ```
 
@@ -167,8 +183,8 @@ post-install script marks Chromium's `chrome-sandbox` helper as setuid root.
 For the portable archive:
 
 ```bash
-tar -xzf MiniMaxCode-3.1.16-linux-arm64.tar.gz
-cd MiniMaxCode-3.1.16-linux-arm64
+tar -xzf MiniMaxCode-3.1.27-linux-arm64.tar.gz
+cd MiniMaxCode-3.1.27-linux-arm64
 ./minimax-code
 ```
 
