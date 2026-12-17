@@ -153,6 +153,11 @@ release. It runs once a day and builds only when MiniMax publishes a version tha
 has no release yet; a manual run (`workflow_dispatch`) can build a specific
 version and skip publishing.
 
+A push that changes the packaging (`desktop/build-linux.sh`, `desktop/debian/**`
+or `desktop/scripts/**`) rebuilds the current version and replaces the packages
+on its release, which is how a build fix reaches the published `.deb` files. A
+manual run with `force` does the same for any commit.
+
 The workflow calls `desktop/scripts/prepare-sysroot.sh`, which downloads the
 packages of the pinned suite from the Debian archive and unpacks them into a
 sysroot. It works the same locally:

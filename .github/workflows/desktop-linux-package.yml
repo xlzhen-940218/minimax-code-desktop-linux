@@ -2,7 +2,8 @@ name: Desktop Linux package
 
 # Builds the Debian packages of the Chinese desktop release and publishes them
 # as a GitHub release. The scheduled run picks up a new MiniMax Code version on
-# its own; a manual run can target a specific version without publishing.
+# its own; a manual run can target a specific version without publishing, and a
+# push that changes the packaging rebuilds and replaces the current packages.
 
 on:
   workflow_dispatch:
@@ -11,11 +12,23 @@ on:
         description: 'MiniMax Code version; leave empty for the latest Chinese release'
         required: false
         type: string
+      force:
+        description: 'Build even when the release already exists, replacing its packages'
+        required: false
+        type: boolean
+        default: false
       publish:
-        description: 'Create the GitHub release with the built packages'
+        description: 'Create or update the GitHub release with the built packages'
         required: false
         type: boolean
         default: true
+  push:
+    branches: [main]
+    paths:
+      - desktop/build-linux.sh
+      - desktop/build-linux-verified.sh
+      - desktop/debian/**
+      - desktop/scripts/**
   schedule:
     - cron: '30 1 * * *'
 concurrency:
@@ -41,6 +54,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
           REQUESTED_VERSION: ${{ inputs.version }}
+          FORCE: ${{ inputs.force }}
         run: |
           set -euo pipefail
           version="$REQUESTED_VERSION"
@@ -53,7 +67,10 @@ jobs:
             exit 1
           fi
           echo "version=$version" >> "$GITHUB_OUTPUT"
-          if gh release view "$version" >/dev/null 2>&1; then
+          # A push that changes the packaging rebuilds the current packages, so
+          # the existing release alone does not make the run a no-op.
+          if [ "${FORCE:-false}" != "true" ] && [ "$GITHUB_EVENT_NAME" != "push" ] \
+            && gh release view "$version" >/dev/null 2>&1; then
             echo "Release $version already exists; nothing to build."
             echo "build=false" >> "$GITHUB_OUTPUT"
           else
@@ -142,7 +159,7 @@ jobs:
           compression-level: 0
   release:
     needs: [resolve, build]
-    if: needs.resolve.outputs.build == 'true' && (github.event_name == 'schedule' || inputs.publish)
+    if: needs.resolve.outputs.build == 'true' && (github.event_name != 'workflow_dispatch' || inputs.publish)
     permissions:
       contents: write
     runs-on: ubuntu-latest
@@ -171,6 +188,7 @@ jobs:
           - Electron 42.11.16
           - Native modules are compiled against the Debian 11 (bullseye) C library,
             so the packages install on Debian 12/13 and Ubuntu 22.04 or newer
+          - Built from commit ${GITHUB_SHA:0:12}
 
           Install:
 
@@ -180,7 +198,12 @@ jobs:
           This build is not published or supported by MiniMax. The desktop
           application stays proprietary and is subject to MiniMax's terms of service.
           EOF
-          gh release create "$VERSION" dist/*.deb \
-            --target "$GITHUB_SHA" \
-            --title "MiniMax Code $VERSION (Linux, Chinese)" \
-            --notes-file "$RUNNER_TEMP/notes.md"
+          if gh release view "$VERSION" >/dev/null 2>&1; then
+            gh release upload "$VERSION" dist/*.deb --clobber
+            gh release edit "$VERSION" --notes-file "$RUNNER_TEMP/notes.md"
+          else
+            gh release create "$VERSION" dist/*.deb \
+              --target "$GITHUB_SHA" \
+              --title "MiniMax Code $VERSION (Linux, Chinese)" \
+              --notes-file "$RUNNER_TEMP/notes.md"
+          fi
