@@ -16,8 +16,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # Windows validation is temporarily paused until its checks are reliable.
-        os: [ubuntu-latest, macos-latest]
+        # This fork runs the compatibility matrix on Linux only.
+        os: [ubuntu-latest]
         node: ["22.19.0", "24.2.0", "25", "26"]
         include:
           - os: ubuntu-latest

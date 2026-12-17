@@ -28,7 +28,7 @@ jobs:
     concurrency:
       group: performance-${{ github.event_name }}-${{ github.ref }}-${{ github.event_name == 'workflow_dispatch' && matrix.suite || 'auto' }}
       cancel-in-progress: true
-    runs-on: macos-15
+    runs-on: ubuntu-latest
     timeout-minutes: ${{ matrix.suite == 'full' && 45 || 15 }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7

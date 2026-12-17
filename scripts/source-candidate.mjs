@@ -53,8 +53,8 @@ if (command === "unpack") {
         ),
       ),
     );
-  // Windows validation is temporarily paused in the candidate workflow.
-  const requiredPlatforms = ["linux", "darwin"];
+  // This fork validates candidates on Linux only.
+  const requiredPlatforms = ["linux"];
   if (
     reports.length !== requiredPlatforms.length ||
     new Set(reports.map((r) => r.platform)).size !== requiredPlatforms.length ||
@@ -69,7 +69,7 @@ if (command === "unpack") {
     )
   )
     throw new Error(
-      "Candidate requires successful same-revision archive reports from Linux and macOS",
+      "Candidate requires a successful same-revision archive report from Linux",
     );
   const manifest = {
     schemaVersion: 1,
@@ -90,6 +90,6 @@ if (command === "unpack") {
   );
   writeFileSync(`${archive}.sha256`, `${digest}  ${path.basename(archive)}\n`);
   console.log(
-    `Source candidate verified on Linux and macOS: ${receipt.revision}`,
+    `Source candidate verified on Linux: ${receipt.revision}`,
   );
 }

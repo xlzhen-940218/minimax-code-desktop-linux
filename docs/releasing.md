@@ -85,11 +85,11 @@ Before npm or installer distribution, separately validate the published package 
 
 ## Automated source candidates
 
-The `Source candidate` workflow exports the selected commit without Git history, verifies its receipt, and scans both repository history and the extracted source. Linux and macOS runners authenticate the same archive, install from public npm into fresh stores, and run the archive verification profile.
+The `Source candidate` workflow exports the selected commit without Git history, verifies its receipt, and scans both repository history and the extracted source. A Linux runner authenticates the archive, installs from public npm into a fresh store, and runs the archive verification profile.
 
-Windows full validation is temporarily paused for Node compatibility and source candidates. Ordinary pull requests run a focused Windows source-verification contract, but candidate reports still cover only Linux and macOS; a successful candidate does not establish Windows acceptance. Restore the Windows compatibility/source-candidate matrices and the required report set in `scripts/source-candidate.mjs` together when those checks are reliable again.
+Windows and macOS validation are not run in this fork. The required report set in `scripts/source-candidate.mjs` covers Linux only, so a successful candidate does not establish Windows or macOS acceptance. Restore the platform matrices and the required report set together when those checks return.
 
-After both platform jobs pass, the workflow creates a `source-candidate-<full-SHA>` artifact containing:
+After the platform job passes, the workflow creates a `source-candidate-<full-SHA>` artifact containing:
 
 - `minimax-code-source.tar.gz`
 - The archive receipt and SHA-256 file

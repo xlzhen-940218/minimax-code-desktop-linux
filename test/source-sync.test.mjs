@@ -817,17 +817,16 @@ test('CI aggregate rejects failed, cancelled, missing and unexpectedly skipped c
     assert.notEqual(run({ ...full, DOCS_ONLY: scope }), 0);
 });
 
-test('ordinary CI runs a focused Windows contract while compatibility remains macOS/Linux', () => {
+test('ordinary CI verifies on Linux while compatibility tracks every supported Node line', () => {
   const readWorkflow = name => parseYaml(readFileSync(new URL(`../.github/workflows/${name}.yml`, import.meta.url), 'utf8'));
   const ci = readWorkflow('ci');
   assert.ok(Object.hasOwn(ci.on, 'pull_request'));
   assert.deepEqual(ci.on.push.branches, ['main']);
   assert.deepEqual(Object.keys(ci.jobs).sort(), ['changes', 'docs', 'verification', 'verify']);
-  assert.deepEqual(ci.jobs.verify.strategy.matrix.os, ['ubuntu-latest', 'macos-latest', 'windows-latest']);
+  assert.deepEqual(ci.jobs.verify.strategy.matrix.os, ['ubuntu-latest']);
   assert.deepEqual(ci.jobs.verify.strategy.matrix.node, ['24']);
   assert.deepEqual(ci.jobs.verify.strategy.matrix.include, [
     { os: 'ubuntu-latest', node: '24', profile: 'full' },
-    { os: 'windows-latest', node: '24', profile: 'windows' },
   ]);
   assert.equal(ci.jobs.verify.needs, 'changes');
   assert.equal(ci.jobs.verify.if, "needs.changes.outputs.docs_only == 'false'");
@@ -838,7 +837,7 @@ test('ordinary CI runs a focused Windows contract while compatibility remains ma
   const compatibility = readWorkflow('compatibility');
   assert.deepEqual(Object.keys(compatibility.on).sort(), ['schedule', 'workflow_dispatch']);
   assert.deepEqual(compatibility.jobs.compatibility.strategy.matrix.node, ['22.19.0', '24.2.0', '25', '26']);
-  assert.deepEqual(compatibility.jobs.compatibility.strategy.matrix.os, ['ubuntu-latest', 'macos-latest']);
+  assert.deepEqual(compatibility.jobs.compatibility.strategy.matrix.os, ['ubuntu-latest']);
   const audit = readWorkflow('security');
   assert.ok(Object.hasOwn(audit.on, 'pull_request'));
   assert.ok(audit.jobs['source-history-artifact'].steps.some(step => step.run?.includes('gitleaks dir dist')));
@@ -858,7 +857,7 @@ test('manual source candidates pin every checkout and receipt to the selected re
       assert.equal(step.env.REVISION, revision);
   }
   const validate = workflow.jobs.validate;
-  assert.deepEqual(validate.strategy.matrix.os, ['ubuntu-latest', 'macos-latest']);
+  assert.deepEqual(validate.strategy.matrix.os, ['ubuntu-latest']);
   assert.ok(validate.steps.some(step => step.run?.includes('--store-dir "$RUNNER_TEMP/candidate-store" --registry https://registry.npmjs.org/')));
   const verify = validate.steps.find(step => step.run === 'pnpm verify --profile archive');
   assert.equal(verify.env.MCODE_VERIFY_REVISION, revision);
@@ -934,7 +933,7 @@ test('source archive rejects traversal, links, Git history and duplicate entries
   }
 });
 
-test('candidate rejects mismatched receipts and requires successful same-revision Linux and macOS reports', t => {
+test('candidate rejects mismatched receipts and requires a successful same-revision Linux report', t => {
   const f = archiveFixture(t, [{ path: 'minimax-code/README.md', content: 'source' }]);
   const revision = 'a'.repeat(40);
   const receipt = { schemaVersion: 1, revision, sha256: createHash('sha256').update(readFileSync(f.archive)).digest('hex'), format: 'source-only-no-git-history', publicationPerformed: false };
@@ -949,23 +948,19 @@ test('candidate rejects mismatched receipts and requires successful same-revisio
   assert.equal(existsSync(`${destination}-bad`), false);
   writeFileSync(`${f.archive}.json`, JSON.stringify(receipt));
   const reports = path.join(f.directory, 'reports');
-  mkdirSync(reports);
-  for (const platform of ['linux', 'darwin']) {
-    const folder = path.join(reports, platform);
-    mkdirSync(folder);
-    writeFileSync(path.join(folder, 'verification.json'), JSON.stringify({ revision, platform, arch: 'fixture', node: 'v24', profile: 'archive', status: 'PASS', gates: [{ name: 'build', status: 'PASS' }] }));
-  }
+  const linux = path.join(reports, 'linux/verification.json');
+  mkdirSync(path.dirname(linux), { recursive: true });
+  writeFileSync(linux, JSON.stringify({ revision, platform: 'linux', arch: 'fixture', node: 'v24', profile: 'archive', status: 'PASS', gates: [{ name: 'build', status: 'PASS' }] }));
   assert.equal(run('finalize', '--reports', reports).status, 0);
   const manifest = JSON.parse(readFileSync(path.join(f.directory, 'candidate.json')));
   assert.equal(manifest.sha256, receipt.sha256);
-  assert.deepEqual(manifest.validation.map(report => report.platform).sort(), ['darwin', 'linux']);
-  const macos = path.join(reports, 'darwin/verification.json');
-  const report = JSON.parse(readFileSync(macos));
-  for (const change of [{ status: 'FAIL' }, { revision: 'b'.repeat(40) }, { gates: [{ name: 'build', status: 'NOT_RUN' }] }, { platform: 'linux' }, { platform: 'win32' }]) {
-    writeFileSync(macos, JSON.stringify({ ...report, ...change }));
+  assert.deepEqual(manifest.validation.map(report => report.platform), ['linux']);
+  const report = JSON.parse(readFileSync(linux));
+  for (const change of [{ status: 'FAIL' }, { revision: 'b'.repeat(40) }, { gates: [{ name: 'build', status: 'NOT_RUN' }] }, { platform: 'darwin' }, { platform: 'win32' }]) {
+    writeFileSync(linux, JSON.stringify({ ...report, ...change }));
     assert.notEqual(run('finalize', '--reports', reports).status, 0);
   }
-  rmSync(path.dirname(macos), { recursive: true });
+  rmSync(path.dirname(linux), { recursive: true });
   assert.notEqual(run('finalize', '--reports', reports).status, 0);
 });
 
