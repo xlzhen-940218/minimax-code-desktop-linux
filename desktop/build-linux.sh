@@ -165,6 +165,19 @@ fi
 SYSROOT_C_FLAGS=()
 SYSROOT_CXX_FLAGS=()
 SYSROOT_LINK_LIBS=()
+
+# Compile the native modules for the baseline instruction set of the target
+# architecture. Newer compilers can default to a newer baseline (for example
+# x86-64-v3), and the resulting modules then crash with SIGILL on older CPUs.
+NATIVE_ISA_FLAGS=()
+NATIVE_ISA_TAG="default"
+if [ "$ARCH" = "x64" ]; then
+  NATIVE_ISA_FLAGS=(-march=x86-64)
+  NATIVE_ISA_TAG="x86-64"
+fi
+NATIVE_ISA_FLAG_STRING=""
+[ ${#NATIVE_ISA_FLAGS[@]} -gt 0 ] && NATIVE_ISA_FLAG_STRING=" ${NATIVE_ISA_FLAGS[*]}"
+
 if [ -n "$SYSROOT" ]; then
   SYSROOT="$(CDPATH= cd -- "$SYSROOT" && pwd)"
   if [ ! -d "$SYSROOT/usr/include" ]; then
@@ -311,25 +324,25 @@ mkdir -p "$WORK_DIR/tools"
   echo "#!/bin/sh"
   printf 'exec %s' "$CC_BIN"
   [ ${#SYSROOT_C_FLAGS[@]} -gt 0 ] && printf ' %s' "${SYSROOT_C_FLAGS[@]}"
-  printf ' "$@"\n'
+  printf ' "$@"%s\n' "$NATIVE_ISA_FLAG_STRING"
 } > "$CC_WRAPPER"
 {
   echo "#!/bin/sh"
   printf 'exec %s' "$CXX_BIN"
   [ ${#SYSROOT_C_FLAGS[@]} -gt 0 ] && printf ' %s' "${SYSROOT_C_FLAGS[@]}"
   [ ${#SYSROOT_CXX_FLAGS[@]} -gt 0 ] && printf ' %s' "${SYSROOT_CXX_FLAGS[@]}"
-  printf ' "$@"'
+  printf ' "$@"%s' "$NATIVE_ISA_FLAG_STRING"
   if [ ${#SYSROOT_LINK_LIBS[@]} -gt 0 ]; then
     # Link the C++ runtime statically, but only for a link step.
     printf '\nfor arg in "$@"; do\n  if [ "$arg" = "-shared" ]; then\n    exec %s' "$CXX_BIN"
     [ ${#SYSROOT_C_FLAGS[@]} -gt 0 ] && printf ' %s' "${SYSROOT_C_FLAGS[@]}"
     [ ${#SYSROOT_CXX_FLAGS[@]} -gt 0 ] && printf ' %s' "${SYSROOT_CXX_FLAGS[@]}"
-    printf ' "$@"'
+    printf ' "$@"%s' "$NATIVE_ISA_FLAG_STRING"
     printf ' %s' "${SYSROOT_LINK_LIBS[@]}"
     printf '\n  fi\ndone\nexec %s' "$CXX_BIN"
     [ ${#SYSROOT_C_FLAGS[@]} -gt 0 ] && printf ' %s' "${SYSROOT_C_FLAGS[@]}"
     [ ${#SYSROOT_CXX_FLAGS[@]} -gt 0 ] && printf ' %s' "${SYSROOT_CXX_FLAGS[@]}"
-    printf ' "$@"\n'
+    printf ' "$@"%s\n' "$NATIVE_ISA_FLAG_STRING"
   else
     printf '\n'
   fi
@@ -345,8 +358,8 @@ build_native() {
 
   # The compiled modules are cached, because building them takes minutes and
   # the result only depends on the module version, the Electron release, the
-  # architecture and the sysroot.
-  local cache_key="$module-$version-electron$ELECTRON_VERSION-$ARCH-${SYSROOT_TAG:-host}"
+  # architecture, the instruction set baseline and the sysroot.
+  local cache_key="$module-$version-electron$ELECTRON_VERSION-$ARCH-$NATIVE_ISA_TAG-${SYSROOT_TAG:-host}"
   local cache_dir="$CACHE_DIR/native/$cache_key"
   if [ -d "$cache_dir/build" ]; then
     log "Restoring cached $module@$version ($ARCH)"
