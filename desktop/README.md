@@ -205,7 +205,12 @@ unprivileged user namespaces for unconfined applications.
 4. Applies the Linux-only tray patch. Electron does not emit `click` or
    `right-click` events for tray icons on Linux, so the upstream code that builds
    the context menu on right-click leaves an empty menu; the patch attaches the
-   same menu with `setContextMenu()` instead.
+   same menu with `setContextMenu()` instead. The patch covers both shapes the
+   upstream build ships: since 3.1.27 the main process is a single bundle that
+   inlines the tray code, while older releases keep it in
+   `dist/main/modules/tray/index.js`. It then verifies that every file carrying
+   the tray behaviour ends up with the menu, and fails the build when one does
+   not, so a renamed anchor cannot ship an empty tray menu again.
 5. Installs the Linux builds of every optional platform package declared by the
    app (`@vscode/ripgrep`, `@napi-rs/keyring`, clipboard, screenshots, computer-use
    driver, browser runtime, and so on).
@@ -224,7 +229,9 @@ unprivileged user namespaces for unconfined applications.
 Apart from that tray patch, no application code is changed: the desktop code
 already contains Linux branches for windows, the sandbox and the terminal. The
 patch is anchored on the shipped source and skips itself with a warning when a new
-app release changes that code.
+app release changes that code. The verification step after the patch turns that
+case into a build failure, because a silently skipped patch means an empty tray
+menu on Linux.
 
 ## Known limitations
 

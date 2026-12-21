@@ -1252,3 +1252,91 @@ test('TUI lint failure stops full and platform verification before compilation o
     assert.equal(report.gates.find(gate => gate.name === 'build').status, 'NOT_RUN');
   }
 });
+
+const TRAY_BUNDLE_ANCHOR = `  t.setContextMenu(null);
+  t.on("click", () => {
+    bringToFront();
+  });
+  t.on("right-click", () => {
+    t.popUpContextMenu(createContextMenu());
+  });
+`;
+
+const TRAY_MODULE_ANCHOR = `    t.setContextMenu(null);
+    t.on('click', () => {
+        (0, window_1.bringToFront)();
+    });
+    t.on('right-click', () => {
+        t.popUpContextMenu(createContextMenu());
+    });
+`;
+
+/**
+ * Builds an extracted application tree that mirrors the shapes the upstream
+ * desktop build ships: since 3.1.27 the main process is a single bundle that
+ * inlines the tray code, while older releases keep it in a module file.
+ */
+function trayAppFixture(t, { bundle = true, module = true } = {}) {
+  const root = mkdtempSync(path.join(tmpdir(), 'mcode-tray-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const write = (file, source) => {
+    const target = path.join(root, file);
+    mkdirSync(path.dirname(target), { recursive: true });
+    writeFileSync(target, source);
+    return target;
+  };
+  const files = [];
+  if (bundle) {
+    files.push(
+      write('dist/main/bundle/index.cjs', `function applyTrayBehavior(t) {\n${TRAY_BUNDLE_ANCHOR}}\n`),
+    );
+  }
+  if (module) {
+    files.push(
+      write('dist/main/modules/tray/index.js', `function applyTrayBehavior(t) {\n${TRAY_MODULE_ANCHOR}}\n`),
+    );
+  }
+  return { root, files };
+}
+
+function runTrayPatch(root) {
+  const script = path.join(fileURLToPath(new URL('../', import.meta.url)), 'desktop/scripts/patch-app.mjs');
+  return spawnSync(process.execPath, [script, `--app=${root}`], { encoding: 'utf8' });
+}
+
+test('desktop tray patch attaches the Linux context menu to the bundled main process', t => {
+  const fixture = trayAppFixture(t);
+  const result = runTrayPatch(fixture.root);
+  assert.equal(result.status, 0, result.stderr);
+  const source = readFileSync(fixture.files[0], 'utf8');
+  assert.match(source, /if \(process\.platform === "linux"\)/);
+  assert.match(source, /t\.setContextMenu\(createContextMenu\(\)\);/);
+});
+
+test('desktop tray patch still covers the module layout of older releases', t => {
+  const fixture = trayAppFixture(t, { bundle: false });
+  const result = runTrayPatch(fixture.root);
+  assert.equal(result.status, 0, result.stderr);
+  const source = readFileSync(fixture.files[0], 'utf8');
+  assert.match(source, /if \(process\.platform === 'linux'\)/);
+  assert.match(source, /t\.setContextMenu\(createContextMenu\(\)\);/);
+});
+
+test('desktop tray patch is idempotent and reports an already patched tree', t => {
+  const fixture = trayAppFixture(t);
+  assert.equal(runTrayPatch(fixture.root).status, 0);
+  const second = runTrayPatch(fixture.root);
+  assert.equal(second.status, 0, second.stderr);
+  assert.match(second.stdout, /already applied/);
+});
+
+test('desktop tray patch fails the build when the tray code is left without a menu', t => {
+  const fixture = trayAppFixture(t);
+  // A new upstream release can rename the anchors. The patch then no-ops, and
+  // the build has to fail instead of shipping an empty tray menu.
+  const bundle = fixture.files[0];
+  writeFileSync(bundle, readFileSync(bundle, 'utf8').replace('t.setContextMenu(null);', 't.setContextMenu(undefined);'));
+  const result = runTrayPatch(fixture.root);
+  assert.equal(result.status, 1);
+  assert.match(result.stderr, /the Linux tray context menu is missing/);
+});
